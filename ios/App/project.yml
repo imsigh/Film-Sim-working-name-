@@ -1,0 +1,32 @@
+name: ProcessSim
+options:
+  bundleIdPrefix: com.example
+  deploymentTarget:
+    iOS: "17.0"
+packages:
+  ProcessCore:
+    path: ../ProcessCore
+targets:
+  ProcessSim:
+    type: application
+    platform: iOS
+    sources: [Sources]
+    dependencies:
+      - package: ProcessCore
+    info:
+      path: Info.plist
+      properties:
+        CFBundleDisplayName: Process Sim
+        NSCameraUsageDescription: The camera exposes the simulated film.
+        NSPhotoLibraryAddUsageDescription: Finished prints are saved to your photo library.
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UIRequiredDeviceCapabilities: [metal]
+    settings:
+      base:
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1"
+        CODE_SIGN_STYLE: Automatic
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.processsim
+        MARKETING_VERSION: "0.1"
+        CURRENT_PROJECT_VERSION: "1"

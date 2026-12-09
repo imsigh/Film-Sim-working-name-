@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Monochrome Process Simulator</title>
+<meta name="claude:search" content="Monochrome Process Simulator is a black and white film emulator that physically models stock, developer chemistry, lens and print. Pick a film, a developer, dilution, temperature, time and agitation, then see the negative or the print with its characteristic curve and spectral response. Dark, neutral darkroom interface with a film-rebate header. Also known as a B&W film simulator, developer simulator or analog film emulation tool.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* Layout idea: a neutral darkroom. Image on the left over a sensitometry bench (two plots + readouts),
+   one column of controls on the right ordered as the light travels: scene, lens, film, chemistry, print.
+   The header is the film rebate, carrying the recipe as edge print. Single theme by choice: a B&W image
+   needs a fixed neutral surround. */
+:root{
+  color-scheme: dark;
+  --bg:#191918;          /* viewing surround */
+  --stage:#101010;
+  --panel:#222221;
+  --line:#3a3936;
+  --ink:#e9e6df;
+  --muted:#99958c;
+  --safelight:#e2412f;   /* accent: red safelight */
+  --amber:#d6a54a;       /* reference curve only */
+  --display:"Barlow Condensed","Arial Narrow",Arial,sans-serif;
+  --body:"Barlow","Helvetica Neue",Arial,sans-serif;
+  --mono:"IBM Plex Mono",ui-monospace,Menlo,Consolas,monospace;
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:400 14px/1.4 var(--body);display:flex;flex-direction:column}
+button,select,input{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--safelight);outline-offset:2px}
+
+/* rebate */
+.rebate{background:#060606;position:relative;padding:17px 16px 15px;display:flex;gap:18px;align-items:baseline;flex-wrap:wrap;flex:none}
+.rebate::before,.rebate::after{content:"";position:absolute;left:0;right:0;height:7px;
+  background:repeating-linear-gradient(90deg,transparent 0 13px,var(--bg) 13px 24px);border-radius:1px}
+.rebate::before{top:4px}.rebate::after{bottom:3px}
+.rebate h1{font:700 22px/1 var(--display);letter-spacing:.14em;text-transform:uppercase;margin:0}
+.rebate h1 b{color:var(--safelight);font-weight:700}
+.edge{font:500 12px/1.3 var(--mono);letter-spacing:.12em;text-transform:uppercase;color:#cfcbc2;flex:1;min-width:0}
+.edge i{font-style:normal;color:var(--muted);margin:0 .5em}
+
+main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 340px}
+.bench{display:flex;flex-direction:column;min-width:0;min-height:0}
+.stage{flex:1;min-height:0;position:relative;background:var(--stage);overflow:hidden;touch-action:none}
+.stage canvas{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);cursor:grab;display:block}
+.stage canvas.drag{cursor:grabbing}
+.viewbar{position:absolute;left:12px;bottom:12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:3px;overflow:hidden;background:#000a}
+.seg button,.ghost{background:#000a;border:0;padding:5px 11px;font:600 13px/1.2 var(--display);letter-spacing:.1em;text-transform:uppercase;cursor:pointer;color:var(--muted)}
+.seg button+button{border-left:1px solid var(--line)}
+.seg button[aria-pressed="true"]{background:var(--ink);color:#111}
+.ghost{border:1px solid var(--line);border-radius:3px}
+.ghost:hover,.seg button:hover{color:var(--ink)}
+.seg button[aria-pressed="true"]:hover{color:#111}
+.zoomtag{font:400 11px var(--mono);color:var(--muted);background:#000a;padding:4px 7px;border-radius:3px}
+.msg{position:absolute;inset:0;display:none;align-items:center;justify-content:center;padding:24px;text-align:center;color:var(--ink)}
+
+.sensi{flex:none;display:grid;grid-template-columns:1fr 1.25fr 210px;border-top:1px solid var(--line);background:var(--panel)}
+.plot{padding:10px 12px 8px;min-width:0;border-right:1px solid var(--line)}
+.plot h2,.read h2,fieldset legend{font:600 12px/1 var(--display);letter-spacing:.16em;text-transform:uppercase;color:var(--muted);margin:0 0 6px;padding:0}
+.plot canvas{width:100%;height:150px;display:block}
+.key{font:400 10.5px var(--mono);color:var(--muted);display:flex;gap:12px;flex-wrap:wrap;margin-top:2px}
+.key span::before{content:"";display:inline-block;width:14px;height:0;border-top:2px solid currentColor;vertical-align:middle;margin-right:5px}
+.key .k1{color:var(--ink)}.key .k2{color:var(--safelight)}.key .k3{color:var(--amber)}
+.key .k3::before,.key .k2.dash::before{border-top-style:dashed}
+.read{padding:10px 12px}
+.read dl{margin:0;display:grid;grid-template-columns:1fr auto;gap:5px 8px;font-size:12.5px}
+.read dt{color:var(--muted)}
+.read dd{margin:0;font:500 12.5px var(--mono);font-variant-numeric:tabular-nums;text-align:right}
+
+.panel{background:var(--panel);border-left:1px solid var(--line);overflow-y:auto;padding:4px 16px 20px}
+fieldset{border:0;border-top:1px solid var(--line);margin:0;padding:12px 0 10px;min-width:0;display:flex;flex-direction:column;gap:9px}
+fieldset:first-child{border-top:0}
+fieldset legend{float:left;width:100%;color:var(--ink);font-size:14px;margin-bottom:2px}
+fieldset legend span{color:var(--safelight);margin-right:.5em;font-family:var(--mono);font-size:11px;letter-spacing:0}
+.row{display:grid;grid-template-columns:92px minmax(0,1fr) auto;gap:8px;align-items:center}
+.row label{color:var(--muted);font-size:13px}
+.row output{font:500 12px var(--mono);font-variant-numeric:tabular-nums;min-width:52px;text-align:right}
+.row select{grid-column:2/4}
+select{background:#161615;border:1px solid var(--line);border-radius:3px;padding:5px 6px;width:100%;min-width:0}
+input[type=range]{width:100%;accent-color:var(--safelight);margin:0}
+.note{font-size:12px;color:var(--muted);margin:0;line-height:1.45;text-wrap:pretty}
+.check{display:flex;gap:7px;align-items:center;font-size:13px;color:var(--muted)}
+.check input{accent-color:var(--safelight)}
+.filebtn{display:inline-block;border:1px solid var(--line);border-radius:3px;padding:5px 10px;cursor:pointer;font:600 13px var(--display);letter-spacing:.1em;text-transform:uppercase;text-align:center}
+.filebtn:hover{border-color:var(--ink)}
+.filebtn:focus-within{outline:2px solid var(--safelight);outline-offset:2px}
+.filebtn input{position:absolute;opacity:0;width:1px;height:1px}
+details{border-top:1px solid var(--line);padding-top:10px}
+details summary{cursor:pointer;font:600 12px var(--display);letter-spacing:.16em;text-transform:uppercase;color:var(--muted)}
+details p,details li{font-size:12.5px;color:var(--muted);max-width:65ch}
+details ul{padding-left:16px;margin:6px 0}
+
+@media (max-width:900px){
+  html,body{height:auto}
+  body{display:block}
+  main{display:block}
+  .stage{height:68vw;min-height:240px}
+  .sensi{grid-template-columns:1fr}
+  .plot{border-right:0;border-bottom:1px solid var(--line)}
+  .panel{border-left:0;border-top:1px solid var(--line);overflow:visible}
+}
+</style>
+</head>
+<body>
+<header class="rebate">
+  <h1>Monochrome Process <b>Simulator</b></h1>
+  <div class="edge" id="edge" aria-live="polite"></div>
+</header>
+
+<main>
+  <section class="bench">
+    <div class="stage" id="stage">
+      <canvas id="view" aria-label="Rendered photograph"></canvas>
+      <div class="msg" id="msg"></div>
+      <div class="viewbar">
+        <div class="seg" role="group" aria-label="View">
+          <button type="button" id="vPrint" aria-pressed="true">Print</button>
+          <button type="button" id="vNeg" aria-pressed="false">Negative</button>
+        </div>
+        <button type="button" class="ghost" id="holdSrc" title="Hold to see a plain desaturation of the source">Hold: plain grey</button>
+        <div class="seg" role="group" aria-label="Zoom">
+          <button type="button" id="zOut" aria-label="Zoom out">−</button>
+          <button type="button" id="zFit">Fit</button>
+          <button type="button" id="zIn" aria-label="Zoom in">+</button>
+        </div>
+        <span class="zoomtag" id="zoomtag"></span>
+      </div>
+    </div>
+
+    <div class="sensi">
+      <div class="plot">
+        <h2>Spectral response</h2>
+        <canvas id="pSpec"></canvas>
+        <div class="key"><span class="k1">film</span><span class="k2 dash">filter</span><span class="k2">film × filter</span></div>
+      </div>
+      <div class="plot">
+        <h2>Characteristic curve · density vs log H</h2>
+        <canvas id="pCurve"></canvas>
+        <div class="key"><span class="k2">this development</span><span class="k3">normal (N)</span><span class="k1">zones as exposed</span></div>
+      </div>
+      <div class="read">
+        <h2>Sensitometry</h2>
+        <dl>
+          <dt>Average gradient Ḡ</dt><dd id="rG"></dd>
+          <dt>Normal time</dt><dd id="rN"></dd>
+          <dt>Effective speed</dt><dd id="rS"></dd>
+          <dt>Placement of mid grey</dt><dd id="rP"></dd>
+          <dt>RMS granularity</dt><dd id="rR"></dd>
+          <dt>Filter factor</dt><dd id="rF"></dd>
+          <dt>Corner falloff</dt><dd id="rV"></dd>
+        </dl>
+      </div>
+    </div>
+  </section>
+
+  <form class="panel" id="panel" autocomplete="off">
+    <fieldset>
+      <legend><span>01</span>Scene</legend>
+      <div class="row"><label for="scene">Subject</label><select id="scene"></select></div>
+      <label class="filebtn">Open a photo<input type="file" id="file" accept="image/*"></label>
+      <div class="row"><label for="head">Highlight headroom</label><input type="range" id="head" min="0" max="3" step="0.25"><output id="headO"></output></div>
+      <p class="note">An 8-bit photo has clipped highlights. Headroom restores that many stops above white so lamps and skies can overexpose the film.</p>
+    </fieldset>
+
+    <fieldset>
+      <legend><span>02</span>Lens</legend>
+      <div class="row"><label for="lens">Design</label><select id="lens"></select></div>
+      <div class="row"><label for="stop">Aperture</label><input type="range" id="stop" min="0" max="5" step="0.5"><output id="stopO"></output></div>
+      <div class="row"><label for="filter">Filter</label><select id="filter"></select></div>
+      <p class="note" id="lensNote"></p>
+    </fieldset>
+
+    <fieldset>
+      <legend><span>03</span>Film</legend>
+      <div class="row"><label for="stock">Stock</label><select id="stock"></select></div>
+      <div class="row"><label for="format">Format</label><select id="format"></select></div>
+      <div class="row"><label for="ei">Exposed at</label><input type="range" id="ei" min="-9" max="9" step="1"><output id="eiO"></output></div>
+      <p class="note" id="stockNote"></p>
+    </fieldset>
+
+    <fieldset>
+      <legend><span>04</span>Chemistry</legend>
+      <div class="row"><label for="dev">Developer</label><select id="dev"></select></div>
+      <div class="row"><label for="dil">Dilution</label><select id="dil"></select></div>
+      <div class="row"><label for="temp">Temperature</label><input type="range" id="temp" min="16" max="27" step="0.5"><output id="tempO"></output></div>
+      <div class="row"><label for="agit">Agitation</label><select id="agit"></select></div>
+      <div class="row"><label for="time">Time</label><input type="range" id="time" min="0" max="1" step="0.002"><output id="timeO"></output></div>
+      <label class="check"><input type="checkbox" id="autoN"> Hold normal contrast (time follows chemistry)</label>
+      <p class="note" id="devNote"></p>
+    </fieldset>
+
+    <fieldset>
+      <legend><span>05</span>Print</legend>
+      <div class="row"><label for="grade">Paper grade</label><input type="range" id="grade" min="0" max="5" step="0.5"><output id="gradeO"></output></div>
+      <div class="row"><label for="pe">Exposure</label><input type="range" id="pe" min="-2" max="2" step="0.05"><output id="peO"></output></div>
+      <div class="row"><label for="tone">Paper</label><select id="tone"></select></div>
+    </fieldset>
+
+    <details>
+      <summary>What is modelled</summary>
+      <ul>
+        <li>Spectral response: the RGB photo is expanded to a coarse spectrum, multiplied by filter transmission and the stock's sensitivity, and integrated. Exposure is compensated for the filter factor, as a through-the-lens meter would.</li>
+        <li>Lens: cos⁴ and mechanical falloff, veiling flare, spherical-aberration glow, field softness, lateral colour, distortion. All act on light before the film.</li>
+        <li>Film: emulsion scatter and halation in linear exposure, then a toe–line–shoulder curve anchored at the ISO speed point (0.10 above fog).</li>
+        <li>Development: first-order kinetics. Gamma climbs toward the stock's limit at a rate set by developer, dilution, temperature and agitation. Developer is used up where density forms and diffuses back between agitations, which gives highlight compensation and edge effects together.</li>
+        <li>Grain: noise in density with variance proportional to density, scaled by Selwyn's law for the area each screen pixel covers on the film. Zoom in and it coarsens as it would under a loupe.</li>
+        <li>Stain from pyro developers adds grain-free printing density. The print is a paper curve with ISO range set by grade.</li>
+      </ul>
+      <p>Stock and developer constants are estimates tuned to behave like the published curves and common practice. They are not fitted to manufacturer data, and model times are not a substitute for a datasheet.</p>
+    </details>
+  </form>
+</main>
+

@@ -1,0 +1,16 @@
+# Raw files and rendered output stay out of the repo
+*.ARW
+*.arw
+*.RAF
+*.raf
+*.dng
+*.tif
+*.tiff
+
+# Build output
+bin/
+obj/
+target/
+.build/
+__pycache__/
+.vs/
