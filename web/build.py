@@ -1,4 +1,6 @@
-import re
+import re, io, functools
+# Windows defaults to cp1252 and CRLF; the sources are UTF-8 with LF.
+open=functools.partial(io.open,encoding='utf-8',newline='\n')
 h=open('template_head.html').read()
 def rep(a,b):
     global h

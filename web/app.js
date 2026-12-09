@@ -20,9 +20,13 @@ function interp(pts,l){ for(let i=1;i<pts.length;i++){ if(l<=pts[i][0]){ const a
 function spectral(){
   const st=by(STOCKS,S.stock), f=by(FILTERS,S.filter), pts=SP[st.sp];
   const w=[0,0,0]; let sum=0, sumNo=0; const rows=[];
+  // Each pixel's linear sRGB colour stands for a smooth reflectance spectrum (BASIS) lit by daylight. What the film
+  // records is that spectrum weighted by the filter and the film's sensitivity, which is linear in r, g and b, so
+  // the whole integral reduces to three weights. It cannot know the true spectrum behind a colour: narrow-band
+  // lights and foliage's near-infrared rise are outside what three numbers carry.
   for(let l=400;l<=700;l+=10){
-    const s=interp(pts,l), t=Math.max(f.t(l),.002), a=sig((l-490)/12), b=sig((l-585)/12);
-    w[0]+=b*s*t; w[1]+=(a-b)*s*t; w[2]+=(1-a)*s*t; sum+=s*t; sumNo+=s; rows.push([l,s,t]);
+    const i=(l-380)/10, e=BASIS.d65[i], s=interp(pts,l), t=Math.max(f.t(l),.002);
+    w[0]+=BASIS.r[i]*e*s*t; w[1]+=BASIS.g[i]*e*s*t; w[2]+=BASIS.b[i]*e*s*t; sum+=e*s*t; sumNo+=e*s; rows.push([l,s,t]);
   }
   return {w:w.map(v=>v/sum), factor:Math.log2(sumNo/sum), rows};
 }
@@ -106,19 +110,30 @@ void main(){
 const FSD = COMMON + `
 uniform sampler2D uState,uFilm;
 uniform float uDt,uKr,uKp,uSr,uSp,uMix,uLodR,uLodP,uRb,uPb;
-uniform float uR0,uPH0,uBr0,uBeta,uKs,uK1,uPKa1,uN1,uK2,uPKa2,uKbr,uKbrF,uKT,uAg;
+uniform float uR0,uBr0,uKs,uK1,uPKa1,uN1,uK2,uPKa2,uE0,uEs,uKbrF,uKT,uAg;
+uniform float uPHt[${NPH}];
 void main(){
   vec4 s=texture(uState,vUv); float R=mix(s.r,uRb,uMix), P=mix(s.g,uPb,uMix), A=s.b, Af=s.a;
   float Rn=mix(blur4(uState,vUv,uLodR).r,uRb,uMix), Pn=mix(blur4(uState,vUv,uLodP).g,uPb,uMix);
-  float Rl=mix(uRb,Rn,uSr), Pl=mix(uPb,Pn,uSp);
-  R=Rl+(R-Rl)*exp(-uKr*uDt); P=Pl+(P-Pl)*exp(-uKp*uDt);
-  float pH=max(uPH0-(P-uBr0)/uBeta,5.), rho=max(R/uR0,0.), sat=rho*(1.+uKs)/(rho+uKs);
-  float base=sat*(uK1*(uN1+(1.-uN1)/(1.+pow10(uPKa1-pH)))+uK2/(1.+pow10(uPKa2-pH)));
-  float dA=base/(1.+uKbr*P)*uKT*uDt, dAf=base*(1.+pow10(pH-11.5))/(1.+uKbrF*P)*uKT*uDt;
+  // Same scheme as runPatch in the model: exchange and consumption solved together in ${SUB} substeps. The local bath
+  // is bulk plus a share of the neighbourhood; the neighbourhood's offset from this cell is held for the pass.
+  float kx=uKr*(1.-uSr), kxP=uKp*(1.-uSp), h=uDt/${SUB}.;
+  float Rt=max(uRb+uSr*(Rn-R)/(1.-uSr),0.), Pt=max(uPb+uSp*(Pn-P)/(1.-uSp),0.);
   float x=log10f(max(textureLod(uFilm,vUv,1.).r,1e-8));
-  float dAg=uAg*(lut(x,A+dA).b-lut(x,A).b);
-  if(dAg>R){ float sc=R/max(dAg,1e-9); dA*=sc; dAf*=sc; dAg=R; }
-  o=vec4(R-dAg,P+dAg,A+dA,Af+dAf); }`;
+  for(int j=0;j<${SUB};j++){
+    float u=sqrt(clamp((P-uBr0)/${AMAX},0.,1.))*${NPH-1}.; int iu=int(min(floor(u),${NPH-2}.)); float pH=mix(uPHt[iu],uPHt[iu+1],u-float(iu));
+    float rho=max(R/uR0,0.), sat=rho*(1.+uKs)/(rho+uKs);
+    float base=sat*(uK1*(uN1+(1.-uN1)/(1.+pow10(uPKa1-pH)))+uK2/(1.+pow10(uPKa2-pH)));
+    // bromide through the silver electrode, as in activity() in the model
+    float dE=${E_AGBR}-.0592*log10f(P+${BR_SAT})-(uE0-.0592*pH+uEs*log10f(1.+pow10(pH-uPKa1)));
+    float dA=base*clamp((dE-${DE_MIN})/${(DE_FULL-DE_MIN).toFixed(4)},0.,1.)*uKT*h, dAf=base*(1.+pow10(pH-11.5))/(1.+uKbrF*P)*uKT*h;
+    float g=max(uAg*(lut(x,A+dA).b-lut(x,A).b),0.);
+    float c=g/(max(R,1e-9)*h), lam=kx+c, Rs=kx*Rt/lam, E=exp(-lam*h);
+    float used=c*(Rs*h+(R-Rs)*(1.-E)/lam), sc=g>0.?used/g:1.;
+    R=Rs+(R-Rs)*E;
+    float Ps=Pt+used/(h*kxP); P=Ps+(P-Ps)*exp(-kxP*h);
+    A+=dA*sc; Af+=dAf*sc; }
+  o=vec4(R,P,A,Af); }`;
 // Final pass: developed silver from latent image and dose, grain from crystal statistics, stain, then print or negative.
 const FS3 = COMMON + `
 uniform sampler2D uF, uSrc, uState; uniform int uMode;
@@ -157,7 +172,7 @@ function prog(fs){ const mk=(t,s)=>{ const sh=gl.createShader(t); gl.shaderSourc
   const u={}, n=gl.getProgramParameter(p,gl.ACTIVE_UNIFORMS); for(let i=0;i<n;i++){ const a=gl.getActiveUniform(p,i); u[a.name]={l:gl.getUniformLocation(p,a.name), t:a.type}; }
   return {p,u}; }
 function U(P,o){ gl.useProgram(P.p); for(const k in o){ const u=P.u[k]; if(!u) continue; const v=o[k];
-  if(Array.isArray(v)) (v.length===2?gl.uniform2fv(u.l,v):gl.uniform3fv(u.l,v)); else if(u.t===gl.SAMPLER_2D||u.t===gl.INT) gl.uniform1i(u.l,v); else gl.uniform1f(u.l,v); } }
+  if(v instanceof Float32Array) gl.uniform1fv(u.l,v); else if(Array.isArray(v)) (v.length===2?gl.uniform2fv(u.l,v):gl.uniform3fv(u.l,v)); else if(u.t===gl.SAMPLER_2D||u.t===gl.INT) gl.uniform1i(u.l,v); else gl.uniform1f(u.l,v); } }
 function initGL(){
   if(!gl || !(gl.getExtension("EXT_color_buffer_float")||gl.getExtension("EXT_color_buffer_half_float"))) return false;
   P1=prog(FS1); P2=prog(FS2); PD=prog(FSD); P3=prog(FS3);
@@ -209,8 +224,8 @@ function render(){
     gl.viewport(0,0,chW,chH);
     gl.bindFramebuffer(gl.FRAMEBUFFER,stF[0]); gl.clearBufferfv(gl.COLOR,0,[w.R0,w.br0,0,0]);
     gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D,stT[0]); gl.generateMipmap(gl.TEXTURE_2D);
-    U(PD,{uState:1,uFilm:0,uLut:2,uR0:w.R0,uPH0:w.pH,uBr0:w.br0,uBeta:w.beta,uKs:w.ks,uK1:w.K1,uPKa1:w.pKa1,uN1:w.n1,uK2:w.K2,uPKa2:w.pKa2,
-          uKbr:w.kbr,uKbrF:w.kbrF,uKT:ctx.kT,uAg:st.agConc});
+    U(PD,{uState:1,uFilm:0,uLut:2,uR0:w.R0,uBr0:w.br0,uKs:w.ks,uK1:w.K1,uPKa1:w.pKa1,uN1:w.n1,uK2:w.K2,uPKa2:w.pKa2,
+          uE0:w.e0,uEs:w.es,"uPHt[0]":w.pHt,uKbrF:w.kbrF,uKT:ctx.kT,uAg:st.agConc});
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D,texB);
     let cur=0; const lod=d=>Math.max(Math.log2(1.5*d/dxChem),0);
     ctx.steps.forEach((s,i)=>{
